@@ -48,9 +48,31 @@ export function createEntry(key: string, values: Record<string, string>): Action
   return { ok: true, message: `${meta.entity}已登记` }
 }
 
+/**
+ * 局部更新一条记录的字段（如补填撤回说明、回写处置去向）。
+ * 状态流转仍走 runAction，这里只写字段值。
+ */
+export function updateEntry(
+  key: string,
+  id: number,
+  values: Record<string, string | boolean>,
+): ActionResult {
+  const meta = moduleMeta(key)
+  const rows = listRows(key)
+  const index = rows.findIndex((row) => Number(row.id) === id)
+  if (index < 0) {
+    return { ok: false, message: `没有找到编号为 ${id} 的${meta.entity}` }
+  }
+  const next = [...rows]
+  next[index] = { ...rows[index], ...values }
+  saveRows(key, next)
+  return { ok: true, message: `${meta.entity}已更新` }
+}
+
 export function runAction(key: string, id: number, action: string): ActionResult {
   const meta = moduleMeta(key)
-  const target = domainFor(key).actionTarget(action)
+  const domain = domainFor(key)
+  const target = domain.actionTarget(action)
   if (!target) {
     return { ok: false, message: `${meta.entity}没有登记「${action}」这个动作` }
   }
@@ -64,6 +86,13 @@ export function runAction(key: string, id: number, action: string): ActionResult
     const link = rows[index][hold.match_field]
     if (!link || listRows(hold.source).some(row => row[hold.match_field] === link && row.status === hold.source_status)) {
       return { ok: false, message: hold.message }
+    }
+  }
+  // 模块级动作规则（如撤回实查须留说明、报告审核须核对清查覆盖回执）
+  if (domain.actionGuard) {
+    const message = domain.actionGuard(action, rows[index], { listRows })
+    if (message) {
+      return { ok: false, message }
     }
   }
   const lastStatus = meta.statuses[meta.statuses.length - 1]
